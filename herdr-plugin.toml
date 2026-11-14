@@ -1,0 +1,84 @@
+id = "herdr-tilish"
+name = "Herdr Tilish"
+version = "0.1.0"
+min_herdr_version = "0.8.0"
+description = "i3 / tmux-tilish style automatic tiling and layout switching for Herdr"
+platforms = ["linux", "macos"]
+
+[[build]]
+command = ["cargo", "build", "--release"]
+
+[[events]]
+on = "pane.created"
+command = ["./target/release/herdr-tilish", "event"]
+
+[[events]]
+on = "pane.closed"
+command = ["./target/release/herdr-tilish", "event"]
+
+[[events]]
+on = "pane.exited"
+command = ["./target/release/herdr-tilish", "event"]
+
+[[actions]]
+id = "new-pane"
+title = "Tilish: New pane (auto-tiled)"
+description = "Create a new pane in the current tab and apply the active tilish layout."
+contexts = ["pane", "tab"]
+command = ["./target/release/herdr-tilish", "action", "new-pane"]
+
+[[actions]]
+id = "refresh"
+title = "Tilish: Refresh layout"
+description = "Re-apply the current tab's tilish layout."
+contexts = ["pane", "tab"]
+command = ["./target/release/herdr-tilish", "action", "refresh"]
+
+[[actions]]
+id = "cycle"
+title = "Tilish: Cycle layout"
+description = "Cycle through tilish preset layouts."
+contexts = ["pane", "tab"]
+command = ["./target/release/herdr-tilish", "action", "cycle"]
+
+[[actions]]
+id = "main-vertical"
+title = "Tilish: Layout main-vertical"
+description = "Main pane on the left, remaining panes stacked on the right."
+contexts = ["pane", "tab"]
+command = ["./target/release/herdr-tilish", "action", "main-vertical"]
+
+[[actions]]
+id = "main-horizontal"
+title = "Tilish: Layout main-horizontal"
+description = "Main pane on top, remaining panes side-by-side below."
+contexts = ["pane", "tab"]
+command = ["./target/release/herdr-tilish", "action", "main-horizontal"]
+
+[[actions]]
+id = "even-horizontal"
+title = "Tilish: Layout even-horizontal"
+description = "All panes as equal-width columns."
+contexts = ["pane", "tab"]
+command = ["./target/release/herdr-tilish", "action", "even-horizontal"]
+
+[[actions]]
+id = "even-vertical"
+title = "Tilish: Layout even-vertical"
+description = "All panes as equal-height rows."
+contexts = ["pane", "tab"]
+command = ["./target/release/herdr-tilish", "action", "even-vertical"]
+
+[[actions]]
+id = "tiled"
+title = "Tilish: Layout tiled"
+description = "All panes arranged in an even grid."
+contexts = ["pane", "tab"]
+command = ["./target/release/herdr-tilish", "action", "tiled"]
+
+[[actions]]
+id = "toggle-auto"
+title = "Tilish: Toggle auto-tiling"
+description = "Enable or disable automatic layout re-application on pane create/close."
+contexts = ["pane", "tab"]
+command = ["./target/release/herdr-tilish", "action", "toggle-auto"]

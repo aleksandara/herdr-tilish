@@ -1,0 +1,16 @@
+[package]
+name = "herdr-tilish"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+description = "i3 / tmux-tilish style automatic tiling and layout switching for Herdr"
+license = "MIT"
+repository = "https://github.com/aleksandara/herdr-tilish"
+homepage = "https://github.com/aleksandara/herdr-tilish"
+readme = "README.md"
+keywords = ["herdr", "tiling", "layout", "plugin"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
