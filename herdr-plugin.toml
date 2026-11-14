@@ -20,6 +20,10 @@ command = ["./target/release/herdr-tilish", "event"]
 on = "pane.exited"
 command = ["./target/release/herdr-tilish", "event"]
 
+[[events]]
+on = "pane.focused"
+command = ["./target/release/herdr-tilish", "event"]
+
 [[actions]]
 id = "new-pane"
 title = "Tilish: New pane (auto-tiled)"
@@ -82,3 +86,17 @@ title = "Tilish: Toggle auto-tiling"
 description = "Enable or disable automatic layout re-application on pane create/close."
 contexts = ["pane", "tab"]
 command = ["./target/release/herdr-tilish", "action", "toggle-auto"]
+
+[[actions]]
+id = "swap-prev"
+title = "Tilish: Swap with previous pane"
+description = "Swap the focused pane with the previous pane in the tab."
+contexts = ["pane", "tab"]
+command = ["./target/release/herdr-tilish", "action", "swap-prev"]
+
+[[actions]]
+id = "swap-next"
+title = "Tilish: Swap with next pane"
+description = "Swap the focused pane with the next pane in the tab."
+contexts = ["pane", "tab"]
+command = ["./target/release/herdr-tilish", "action", "swap-next"]

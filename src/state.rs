@@ -7,12 +7,97 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const MAX_FOCUS_HISTORY_PER_TAB: usize = 64;
+
+pub fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PluginState {
     #[serde(default)]
     pub auto_tile: Option<bool>,
     #[serde(default)]
     pub tabs: HashMap<String, String>,
+    #[serde(default)]
+    pub focus_history: HashMap<String, Vec<String>>,
+    #[serde(default)]
+    pub suppress_focus_until_ms: Option<u64>,
+}
+
+impl PluginState {
+    pub fn is_focus_suppressed(&self, now_ms: u64) -> bool {
+        self.suppress_focus_until_ms
+            .is_some_and(|until| now_ms < until)
+    }
+
+    pub fn suppress_focus_for(&mut self, duration_ms: u64) {
+        let until = now_unix_ms().saturating_add(duration_ms);
+        let next = self
+            .suppress_focus_until_ms
+            .map_or(until, |cur| cur.max(until));
+        self.suppress_focus_until_ms = Some(next);
+    }
+    /// Record `pane_id` as the most recently focused pane in `tab_id`.
+    /// Returns `true` if the stored history changed.
+    pub fn record_focus(&mut self, tab_id: &str, pane_id: &str) -> bool {
+        let history = self.focus_history.entry(tab_id.to_string()).or_default();
+        if history.last().map(String::as_str) == Some(pane_id) {
+            return false;
+        }
+        history.retain(|id| id != pane_id);
+        history.push(pane_id.to_string());
+        if history.len() > MAX_FOCUS_HISTORY_PER_TAB {
+            let excess = history.len() - MAX_FOCUS_HISTORY_PER_TAB;
+            history.drain(..excess);
+        }
+        true
+    }
+
+    /// Remove `pane_id` from `tab_id`'s focus history.
+    /// Returns `true` if the stored history changed.
+    pub fn remove_pane_from_history(&mut self, tab_id: &str, pane_id: &str) -> bool {
+        let Some(history) = self.focus_history.get_mut(tab_id) else {
+            return false;
+        };
+        let prev_len = history.len();
+        history.retain(|id| id != pane_id);
+        let changed = history.len() != prev_len;
+        if history.is_empty() {
+            self.focus_history.remove(tab_id);
+        }
+        changed
+    }
+
+    /// Retain only pane IDs that still exist in `live_pane_ids` for `tab_id`.
+    /// Returns `true` if the stored history changed.
+    pub fn prune_tab_history(&mut self, tab_id: &str, live_pane_ids: &[String]) -> bool {
+        let Some(history) = self.focus_history.get_mut(tab_id) else {
+            return false;
+        };
+        let prev_len = history.len();
+        history.retain(|id| live_pane_ids.iter().any(|live| live == id));
+        let changed = history.len() != prev_len;
+        if history.is_empty() {
+            self.focus_history.remove(tab_id);
+        }
+        changed
+    }
+
+    /// Return the most recently focused pane in `tab_id` that is still in `live_pane_ids`.
+    pub fn last_focused_pane(&self, tab_id: &str, live_pane_ids: &[String]) -> Option<String> {
+        let history = self.focus_history.get(tab_id)?;
+        history
+            .iter()
+            .rev()
+            .find(|id| live_pane_ids.iter().any(|live| live == *id))
+            .cloned()
+    }
 }
 
 pub struct StateLock {
