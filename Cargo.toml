@@ -6,7 +6,6 @@ rust-version = "1.89"
 description = "i3 / tmux-tilish style automatic tiling and layout switching for Herdr"
 license = "MIT"
 repository = "https://github.com/aleksandara/herdr-tilish"
-homepage = "https://github.com/aleksandara/herdr-tilish"
 readme = "README.md"
 keywords = ["herdr", "tiling", "layout", "plugin"]
 categories = ["command-line-utilities"]

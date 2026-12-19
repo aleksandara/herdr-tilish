@@ -4,17 +4,17 @@ use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 const MAX_FOCUS_HISTORY_PER_TAB: usize = 64;
+const MAX_SUPPRESS_WINDOW_MS: u64 = 5_000;
 
 pub fn now_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
 }
 
@@ -35,7 +35,7 @@ pub struct PluginState {
 impl PluginState {
     pub fn is_focus_suppressed(&self, now_ms: u64) -> bool {
         self.suppress_focus_until_ms
-            .is_some_and(|until| now_ms < until)
+            .is_some_and(|until| now_ms < until && until - now_ms <= MAX_SUPPRESS_WINDOW_MS)
     }
 
     pub fn suppress_focus_for(&mut self, duration_ms: u64) {
@@ -45,6 +45,7 @@ impl PluginState {
             .map_or(until, |cur| cur.max(until));
         self.suppress_focus_until_ms = Some(next);
     }
+
     /// Record `pane_id` as the most recently focused pane in `tab_id`.
     /// Returns `true` if the stored history changed.
     pub fn record_focus(&mut self, tab_id: &str, pane_id: &str) -> bool {
@@ -143,6 +144,19 @@ pub fn state_dir() -> PathBuf {
             return PathBuf::from(home).join(".local/state/herdr-tilish");
         }
     }
+    #[cfg(windows)]
+    {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            if !local.is_empty() {
+                return PathBuf::from(local).join("herdr-tilish");
+            }
+        }
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            if !appdata.is_empty() {
+                return PathBuf::from(appdata).join("herdr-tilish");
+            }
+        }
+    }
     std::env::temp_dir().join("herdr-tilish")
 }
 
@@ -161,6 +175,9 @@ pub fn save_state(dir: &Path, state: &PluginState) -> Result<(), String> {
     let final_path = dir.join("state.json");
     let data = serde_json::to_string_pretty(state).map_err(|e| format!("serialize state: {e}"))?;
     fs::write(&tmp, data).map_err(|e| format!("write temp state: {e}"))?;
-    fs::rename(&tmp, &final_path).map_err(|e| format!("rename state: {e}"))?;
+    if let Err(e) = fs::rename(&tmp, &final_path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("rename state: {e}"));
+    }
     Ok(())
 }

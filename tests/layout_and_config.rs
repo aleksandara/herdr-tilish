@@ -134,24 +134,24 @@ fn parse_config_toml() {
         default_layout = "tiled"
         main_ratio = 0.65
         auto_tile = false
-        skip_commands = ["ccmux sidebar", "htop"]
+        skip_commands = ["lazygit sidebar", "htop"]
         "#,
     );
     assert_eq!(cfg.default_layout, LayoutKind::Tiled);
     assert_eq!(cfg.main_ratio, 0.65);
     assert!(!cfg.auto_tile);
-    assert_eq!(cfg.skip_commands, vec!["ccmux sidebar", "htop"]);
+    assert_eq!(cfg.skip_commands, vec!["lazygit sidebar", "htop"]);
 }
 
 #[test]
 fn skip_pane_matches_foreground_process() {
     let pinfo = json!({
         "foreground_processes": [
-            { "name": "ccmux", "argv": ["ccmux", "sidebar"] }
+            { "name": "lazygit", "argv": ["lazygit", "sidebar"] }
         ]
     });
-    assert!(should_skip_pane(&pinfo, &["ccmux sidebar".into()]));
-    assert!(should_skip_pane(&pinfo, &["CCMUX".into()]));
+    assert!(should_skip_pane(&pinfo, &["lazygit sidebar".into()]));
+    assert!(should_skip_pane(&pinfo, &["LAZYGIT".into()]));
     assert!(!should_skip_pane(&pinfo, &["nvim".into()]));
     assert!(!should_skip_pane(&pinfo, &[]));
 }

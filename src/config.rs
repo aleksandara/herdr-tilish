@@ -60,9 +60,17 @@ fn unquote(s: &str) -> Option<&str> {
 
 pub fn parse_simple_toml(text: &str) -> Config {
     let mut cfg = Config::default();
+    let mut in_section = false;
     for raw_line in text.lines() {
         let line = strip_toml_comment(raw_line).trim();
-        if line.is_empty() || line.starts_with('[') {
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            in_section = true;
+            continue;
+        }
+        if in_section {
             continue;
         }
         let Some((k, raw_v)) = line.split_once('=') else {
@@ -80,7 +88,9 @@ pub fn parse_simple_toml(text: &str) -> Config {
             }
             "main_ratio" => {
                 if let Ok(r) = val.parse::<f64>() {
-                    cfg.main_ratio = r.clamp(0.15, 0.85);
+                    if r.is_finite() {
+                        cfg.main_ratio = r.clamp(0.15, 0.85);
+                    }
                 }
             }
             "auto_tile" => {

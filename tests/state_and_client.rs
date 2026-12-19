@@ -1,8 +1,11 @@
 use herdr_tilish::client::HerdrClient;
 use herdr_tilish::state::{load_state, save_state, PluginState, StateLock};
+#[cfg(unix)]
 use serde_json::{json, Value};
 use std::fs;
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process;
@@ -96,6 +99,7 @@ fn client_from_env_errors_when_unset() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn client_call_success_and_error_responses() {
     let dir = TempDir::new("client-ipc");
@@ -129,8 +133,7 @@ fn client_call_success_and_error_responses() {
         }
     });
 
-    std::env::set_var("HERDR_SOCKET_PATH", &sock_path);
-    let client = HerdrClient::from_env().expect("client from env");
+    let client = HerdrClient::new(sock_path.to_string_lossy().into_owned());
 
     let ok_res = client.call("pane.current", json!({})).expect("ok call");
     assert_eq!(ok_res["pane"]["pane_id"], "p1");
@@ -180,6 +183,7 @@ fn state_focus_history_tracks_mru_and_prunes() {
     assert!(!state.focus_history.contains_key("t1"));
 }
 
+#[cfg(unix)]
 fn run_tilish_event(
     bin: &str,
     state_dir: &std::path::Path,
@@ -204,6 +208,7 @@ fn run_tilish_event(
     assert!(status.success(), "herdr-tilish event {event} failed");
 }
 
+#[cfg(unix)]
 #[test]
 fn close_pane_restores_last_focused_pane() {
     let dir = TempDir::new("f1");
@@ -294,6 +299,7 @@ fn close_pane_restores_last_focused_pane() {
     assert_eq!(focus_calls, vec!["p1"]);
 }
 
+#[cfg(unix)]
 #[test]
 fn close_pane_restores_focus_when_auto_tile_disabled() {
     let dir = TempDir::new("f2");
@@ -355,6 +361,7 @@ fn close_pane_restores_focus_when_auto_tile_disabled() {
     assert_eq!(focus_targets, vec!["p1"]);
 }
 
+#[cfg(unix)]
 #[test]
 fn reshape_suppresses_spurious_pane_focused_events() {
     let dir = TempDir::new("f3");
@@ -391,7 +398,7 @@ fn reshape_suppresses_spurious_pane_focused_events() {
                                     "first": { "type": "pane", "pane_id": "p1" },
                                     "second": {
                                         "type": "split",
-                                        "direction": "down",
+                                        "direction": "right",
                                         "ratio": 0.5,
                                         "first": { "type": "pane", "pane_id": "p2" },
                                         "second": { "type": "pane", "pane_id": "p3" }
@@ -424,7 +431,14 @@ fn reshape_suppresses_spurious_pane_focused_events() {
     run_tilish_event(bin, &dir.path, &sock_path, "pane.created", "t1", "p3");
 
     // Spurious pane.focused events emitted during pane.move should be ignored.
-    run_tilish_event(bin, &dir.path, &sock_path, "pane.focused", "t_staging", "p2");
+    run_tilish_event(
+        bin,
+        &dir.path,
+        &sock_path,
+        "pane.focused",
+        "t_staging",
+        "p2",
+    );
     run_tilish_event(bin, &dir.path, &sock_path, "pane.focused", "t1", "p2");
 
     stop.store(true, Ordering::Relaxed);
@@ -438,12 +452,14 @@ fn reshape_suppresses_spurious_pane_focused_events() {
     );
 }
 
+#[cfg(unix)]
 #[derive(Default)]
 struct MockTab {
     label: String,
     panes: Vec<String>,
 }
 
+#[cfg(unix)]
 struct MockHerdr {
     tabs: std::collections::HashMap<String, MockTab>,
     next_staging_seq: u64,
@@ -451,6 +467,7 @@ struct MockHerdr {
     closed_tabs: Vec<String>,
 }
 
+#[cfg(unix)]
 impl MockHerdr {
     fn new(initial_panes: Vec<&str>) -> Self {
         let mut tabs = std::collections::HashMap::new();
@@ -529,7 +546,10 @@ impl MockHerdr {
                         "move_result": { "pane": { "pane_id": pane_id, "tab_id": target_tab } }
                     }))
                 } else {
-                    let label = dest["label"].as_str().unwrap_or("_tilish_staging").to_string();
+                    let label = dest["label"]
+                        .as_str()
+                        .unwrap_or("_tilish_staging")
+                        .to_string();
                     let st_id = format!("t_staging_{}", self.next_staging_seq);
                     self.next_staging_seq += 1;
                     for tab in self.tabs.values_mut() {
@@ -562,6 +582,7 @@ impl MockHerdr {
     }
 }
 
+#[cfg(unix)]
 fn spawn_mock_herdr(
     sock_path: &std::path::Path,
     mock: Arc<std::sync::Mutex<MockHerdr>>,
@@ -603,6 +624,7 @@ fn spawn_mock_herdr(
     (stop, handle)
 }
 
+#[cfg(unix)]
 #[test]
 fn burst_pane_created_events_leave_no_panes_in_staging() {
     let dir = TempDir::new("burst-created");
@@ -653,6 +675,7 @@ fn burst_pane_created_events_leave_no_panes_in_staging() {
     assert!(state.staging_tabs.is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn reshape_failure_recovers_panes_from_staging_and_closes_staging_tab() {
     let dir = TempDir::new("reshape-recover");
@@ -688,7 +711,10 @@ fn reshape_failure_recovers_panes_from_staging_and_closes_staging_tab() {
             .map(|(k, v)| (k, &v.panes))
             .collect::<Vec<_>>()
     );
-    assert!(!guard.closed_tabs.is_empty(), "expected tab.close on staging");
+    assert!(
+        !guard.closed_tabs.is_empty(),
+        "expected tab.close on staging"
+    );
     let state = load_state(&dir.path);
     assert!(state.staging_tabs.is_empty());
 }

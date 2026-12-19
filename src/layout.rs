@@ -182,6 +182,10 @@ pub fn build_layout_tree(
     if pane_ids.is_empty() {
         return Err("pane_ids must not be empty");
     }
+    if !main_ratio.is_finite() {
+        return Err("main_ratio must be finite");
+    }
+    let main_ratio = main_ratio.clamp(0.15, 0.85);
     if pane_ids.len() == 1 {
         return Ok(LayoutNode::Pane(pane_ids[0].clone()));
     }
