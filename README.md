@@ -8,13 +8,51 @@ i3 / `tmux-tilish` style automatic tiling and layout switching for [Herdr](https
 
 - **Auto-tiling** on `pane.created`, `pane.closed`, and `pane.exited` (defaults to `main-vertical`).
 - **In-place live reshaping** via `layout.export` + `pane.move` — shells, running coding agents, and scrollback are preserved.
-- **All 5 `tmux-tilish` layouts**: `main-vertical`, `main-horizontal`, `even-horizontal`, `even-vertical`, `tiled`, plus `cycle` and `refresh`.
+- **Staging-tab safety & recovery** during rapid burst events and move failures.
+- **MRU focus restoration** when closing the active pane (tracked via `pane.focused`).
+- **All 5 `tmux-tilish` layouts**: `main-vertical`, `main-horizontal`, `even-horizontal`, `even-vertical`, `tiled`, plus `cycle`, `refresh`, `toggle-auto`, `swap-prev`, and `swap-next`.
 - **`new-pane` action** (`alt+enter`) that creates a new pane and immediately tiles the tab.
-- **Skip list** (`skip_commands`) so utility/sidebar panes are left untouched.
+- **Skip list** (`skip_commands`) so tabs containing utility/sidebar panes are left untouched.
 
-## Build & Install (local link)
+Requires Herdr **0.8.0+** (Linux, macOS, or Windows).
 
-Requires Rust 1.89+ (Linux or macOS).
+## Install
+
+### Homebrew (recommended)
+
+This repository includes a Homebrew formula in `Formula/herdr-tilish.rb` (no Rust toolchain required):
+
+```sh
+brew tap aleksandara/herdr-tilish https://github.com/aleksandara/herdr-tilish.git
+brew install aleksandara/herdr-tilish/herdr-tilish
+herdr plugin link "$(brew --prefix)/share/herdr-tilish"
+```
+
+### Prebuilt Release Archive (verify SHA256)
+
+Download the archive for your platform along with `SHA256SUMS` from the [Releases](https://github.com/aleksandara/herdr-tilish/releases) page, then verify the checksum before extracting:
+
+```sh
+# macOS
+shasum -a 256 -c SHA256SUMS --ignore-missing
+
+# Linux
+sha256sum -c SHA256SUMS --ignore-missing
+
+# Optional: verify GitHub build provenance attestation (requires gh CLI)
+gh attestation verify herdr-tilish-<version>-<target>.tar.gz --repo aleksandara/herdr-tilish
+```
+
+Extract the archive and link the folder into Herdr:
+
+```sh
+tar -xzf herdr-tilish-<version>-<target>.tar.gz
+herdr plugin link ./herdr-tilish-<version>-<target>
+```
+
+### Build & Install from Source (local link)
+
+Requires Rust 1.89+ (Linux, macOS, or Windows).
 
 ```sh
 git clone https://github.com/aleksandara/herdr-tilish.git
@@ -91,11 +129,15 @@ description = "tilish: cycle layout"
 Optional config file at `$(herdr plugin config-dir herdr-tilish)/config.toml`:
 
 ```toml
-default_layout = "main-vertical"
-main_ratio = 0.5
+default_layout = "main-vertical" # main-vertical | main-horizontal | even-horizontal | even-vertical | tiled
+main_ratio = 0.5                 # clamped to 0.15..=0.85
 auto_tile = true
-skip_commands = []
+skip_commands = []               # case-insensitive substrings; skips the whole tab if any pane matches
 ```
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for reporting vulnerabilities privately.
 
 ## Contributing
 

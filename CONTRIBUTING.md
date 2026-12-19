@@ -12,9 +12,10 @@ Run the same checks that CI enforces:
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test --all-targets --all-features
-cargo build --release
+cargo clippy --all-targets --all-features --locked -- -D warnings
+cargo test --all-targets --all-features --locked
+cargo test --doc --locked
+cargo build --release --locked
 ```
 
 Please add or update tests in `tests/` for any new behavior or bug fixes.

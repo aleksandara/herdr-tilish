@@ -1,0 +1,247 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  BIN_NAME: herdr-tilish
+
+jobs:
+  verify:
+    name: Verify tag & versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+      version: ${{ steps.vars.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: vars
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          version="${tag#v}"
+          cargo_ver=$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)
+          plugin_ver=$(awk -F'"' '/^version = / { print $2; exit }' herdr-plugin.toml)
+          echo "tag=$tag version=$version cargo=$cargo_ver plugin=$plugin_ver"
+          if [ "$cargo_ver" != "$version" ] || [ "$plugin_ver" != "$version" ]; then
+            echo "::error::Tag version ($version) must match Cargo.toml ($cargo_ver) and herdr-plugin.toml ($plugin_ver)"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: verify
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            ext: tar.gz
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            ext: tar.gz
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            ext: tar.gz
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            ext: tar.gz
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            ext: zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package archive and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ needs.verify.outputs.version }}"
+          target="${{ matrix.target }}"
+          ext="${{ matrix.ext }}"
+          bin_file="${BIN_NAME}"
+          if [[ "$target" == *"windows"* ]]; then
+            bin_file="${BIN_NAME}.exe"
+          fi
+          archive="${BIN_NAME}-${version}-${target}.${ext}"
+          stage="dist/${BIN_NAME}-${version}-${target}"
+          mkdir -p "$stage"
+          cp "target/${target}/release/${bin_file}" "$stage/"
+          cp LICENSE README.md "$stage/"
+          awk '
+            /^\[\[build\]\]$/ { skip = 1; next }
+            skip && /^$/ { skip = 0; next }
+            skip { next }
+            { gsub(/\.\/target\/release\/herdr-tilish/, "./herdr-tilish"); print }
+          ' herdr-plugin.toml > "$stage/herdr-plugin.toml"
+          if [[ "$ext" == "zip" ]]; then
+            7z a -tzip "$archive" "./${stage}" >/dev/null
+          else
+            tar -C dist -czf "$archive" "${BIN_NAME}-${version}-${target}"
+          fi
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$archive" > "${archive}.sha256"
+          else
+            shasum -a 256 "$archive" > "${archive}.sha256"
+          fi
+          cat "${archive}.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            ${{ env.BIN_NAME }}-${{ needs.verify.outputs.version }}-${{ matrix.target }}.${{ matrix.ext }}
+            ${{ env.BIN_NAME }}-${{ needs.verify.outputs.version }}-${{ matrix.target }}.${{ matrix.ext }}.sha256
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate combined SHA256SUMS
+        working-directory: artifacts
+        run: |
+          set -euo pipefail
+          sha256sum *.tar.gz *.zip | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Update Homebrew formula
+        id: formula
+        run: |
+          set -euo pipefail
+          version="${{ needs.verify.outputs.version }}"
+          repo="${{ github.repository }}"
+          sha_for() {
+            awk -v f="${BIN_NAME}-${version}-$1.tar.gz" '$2 == f { print $1 }' artifacts/SHA256SUMS
+          }
+          arm_mac=$(sha_for aarch64-apple-darwin)
+          x86_mac=$(sha_for x86_64-apple-darwin)
+          arm_linux=$(sha_for aarch64-unknown-linux-gnu)
+          x86_linux=$(sha_for x86_64-unknown-linux-gnu)
+
+          cat > artifacts/herdr-tilish.rb <<EOF
+          # Auto-updated by .github/workflows/release.yml for v${version}
+          class HerdrTilish < Formula
+            desc "i3 / tmux-tilish style automatic tiling and layout switching for Herdr"
+            homepage "https://github.com/${repo}"
+            version "${version}"
+            license "MIT"
+
+            on_macos do
+              if Hardware::CPU.arm?
+                url "https://github.com/${repo}/releases/download/v${version}/herdr-tilish-${version}-aarch64-apple-darwin.tar.gz"
+                sha256 "${arm_mac}"
+              else
+                url "https://github.com/${repo}/releases/download/v${version}/herdr-tilish-${version}-x86_64-apple-darwin.tar.gz"
+                sha256 "${x86_mac}"
+              end
+            end
+
+            on_linux do
+              if Hardware::CPU.arm?
+                url "https://github.com/${repo}/releases/download/v${version}/herdr-tilish-${version}-aarch64-unknown-linux-gnu.tar.gz"
+                sha256 "${arm_linux}"
+              else
+                url "https://github.com/${repo}/releases/download/v${version}/herdr-tilish-${version}-x86_64-unknown-linux-gnu.tar.gz"
+                sha256 "${x86_linux}"
+              end
+            end
+
+            def install
+              bin.install "herdr-tilish"
+              pkgshare.install "LICENSE", "README.md"
+
+              manifest = File.read("herdr-plugin.toml")
+              manifest = manifest.sub(/\n\[\[build\]\]\ncommand = \[.*\]\n/, "\n")
+              manifest = manifest.gsub("./target/release/herdr-tilish", "#{opt_bin}/herdr-tilish")
+              manifest = manifest.gsub("./herdr-tilish", "#{opt_bin}/herdr-tilish")
+              (pkgshare/"herdr-plugin.toml").write(manifest)
+            end
+
+            def caveats
+              <<~EOS
+                Link the plugin into Herdr:
+                  herdr plugin link "#{opt_pkgshare}"
+
+                If upgrading from a previous version, reload Herdr plugins/config as needed.
+                See #{opt_pkgshare}/README.md for recommended keybindings.
+              EOS
+            end
+
+            test do
+              assert_path_exists pkgshare/"herdr-plugin.toml"
+              assert_match version.to_s, File.read(pkgshare/"herdr-plugin.toml")
+            end
+          end
+          EOF
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            artifacts/*.tar.gz
+            artifacts/*.zip
+            artifacts/SHA256SUMS
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.verify.outputs.tag }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            artifacts/*.tar.gz
+            artifacts/*.zip
+            artifacts/*.sha256
+            artifacts/SHA256SUMS
+            artifacts/herdr-tilish.rb

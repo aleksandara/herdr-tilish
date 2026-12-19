@@ -1,0 +1,39 @@
+name: Bug report
+description: Report a bug or unexpected layout behavior in herdr-tilish
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug! Please include enough context to reproduce it.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a tab with ...
+        2. Run ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Environment
+      description: OS, architecture, Herdr version, and herdr-tilish version/commit
+      placeholder: "macOS arm64, Herdr 0.8.x, herdr-tilish 0.1.0"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or config
+      description: Output from `herdr plugin log list --plugin herdr-tilish` and your plugin config, if applicable.
+      render: shell
