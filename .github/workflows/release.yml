@@ -226,6 +226,7 @@ jobs:
           EOF
 
       - name: Attest build provenance
+        if: github.event.repository.private == false
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
@@ -233,10 +234,24 @@ jobs:
             artifacts/*.zip
             artifacts/SHA256SUMS
 
+      - name: Extract changelog notes
+        run: |
+          set -euo pipefail
+          version="${{ needs.verify.outputs.version }}"
+          awk -v ver="$version" '
+            $0 ~ "^## \\[" ver "\\]" { in_sec=1; print; next }
+            in_sec && /^## \[/ { exit }
+            in_sec { print }
+          ' CHANGELOG.md > artifacts/release-notes.md
+          if [ ! -s artifacts/release-notes.md ]; then
+            rm -f artifacts/release-notes.md
+          fi
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.verify.outputs.tag }}
+          body_path: ${{ hashFiles('artifacts/release-notes.md') != '' && 'artifacts/release-notes.md' || '' }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
