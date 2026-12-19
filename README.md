@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/aleksandara/herdr-tilish/actions/workflows/ci.yml/badge.svg)](https://github.com/aleksandara/herdr-tilish/actions/workflows/ci.yml)
 
-i3 / `tmux-tilish` style automatic tiling and layout switching for [Herdr](https://herdr.dev), written in Rust.
+i3 / sway style automatic tiling and layout switching for [Herdr](https://herdr.dev), written in Rust.
 
 ![herdr-tilish demo](assets/demo.gif)
 
@@ -12,7 +12,7 @@ i3 / `tmux-tilish` style automatic tiling and layout switching for [Herdr](https
 - **In-place live reshaping** via `layout.export` + `pane.move` — shells, running coding agents, and scrollback are preserved.
 - **Staging-tab safety & recovery** during rapid burst events and move failures.
 - **MRU focus restoration** when closing the active pane (tracked via `pane.focused`).
-- **All 5 `tmux-tilish` layouts**: `main-vertical`, `main-horizontal`, `even-horizontal`, `even-vertical`, `tiled`, plus `cycle`, `refresh`, `toggle-auto`, `swap-prev`, and `swap-next`.
+- **5 preset tiling layouts**: `main-vertical`, `main-horizontal`, `even-horizontal`, `even-vertical`, `tiled`, plus `cycle`, `refresh`, `toggle-auto`, `swap-prev`, and `swap-next`.
 - **`new-pane` action** (`alt+enter`) that creates a new pane and immediately tiles the tab.
 - **Skip list** (`skip_commands`) so tabs containing utility/sidebar panes are left untouched.
 
@@ -22,7 +22,7 @@ Requires Herdr **0.8.0+** (Linux, macOS, or Windows).
 
 ### Herdr Plugin Manager (recommended)
 
-Once the repo is public, install directly through Herdr (requires Rust 1.89+ to build locally):
+Install directly through Herdr (requires Rust 1.89+ to build locally):
 
 ```sh
 herdr plugin install aleksandara/herdr-tilish
