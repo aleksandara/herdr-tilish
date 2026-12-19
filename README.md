@@ -20,7 +20,21 @@ Requires Herdr **0.8.0+** (Linux, macOS, or Windows).
 
 ## Install
 
-### Homebrew (recommended)
+### Herdr Plugin Manager (recommended)
+
+Once the repo is public, install directly through Herdr (requires Rust 1.89+ to build locally):
+
+```sh
+herdr plugin install aleksandara/herdr-tilish
+```
+
+Update later with:
+
+```sh
+herdr plugin update herdr-tilish
+```
+
+### Homebrew (prebuilt, no Rust required)
 
 ```sh
 brew tap aleksandara/tap
