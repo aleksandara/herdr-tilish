@@ -95,6 +95,33 @@ pub fn extract_pane_ids(node: &Value) -> Vec<String> {
     }
 }
 
+/// Return true if the exported layout tree already matches `desired`.
+pub fn layout_matches(node: &Value, desired: &LayoutNode) -> bool {
+    match desired {
+        LayoutNode::Pane(id) => {
+            node.get("type").and_then(Value::as_str) == Some("pane")
+                && node.get("pane_id").and_then(Value::as_str) == Some(id.as_str())
+        }
+        LayoutNode::Split {
+            direction,
+            ratio,
+            first,
+            second,
+        } => {
+            node.get("type").and_then(Value::as_str) == Some("split")
+                && node.get("direction").and_then(Value::as_str) == Some(*direction)
+                && node
+                    .get("ratio")
+                    .and_then(Value::as_f64)
+                    .is_some_and(|r| (r - *ratio).abs() < 1e-3)
+                && node.get("first").is_some_and(|f| layout_matches(f, first))
+                && node
+                    .get("second")
+                    .is_some_and(|s| layout_matches(s, second))
+        }
+    }
+}
+
 fn round_ratio(val: f64) -> f64 {
     (val * 10_000.0).round() / 10_000.0
 }

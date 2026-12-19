@@ -1,6 +1,7 @@
 use herdr_tilish::config::{parse_simple_toml, should_skip_pane, Config};
 use herdr_tilish::layout::{
-    build_layout_tree, extract_pane_ids, plan_splits, LayoutKind, LayoutNode, SplitOp,
+    build_layout_tree, extract_pane_ids, layout_matches, plan_splits, LayoutKind, LayoutNode,
+    SplitOp,
 };
 use serde_json::json;
 
@@ -219,4 +220,40 @@ fn parse_config_toml_handles_clamping_quotes_and_comments() {
     let low = parse_simple_toml("main_ratio = 0.01\ndefault_layout = \"bogus\"");
     assert_eq!(low.main_ratio, 0.15);
     assert_eq!(low.default_layout, Config::default().default_layout);
+}
+
+#[test]
+fn layout_matches_detects_matching_and_mismatched_trees() {
+    let panes = vec!["p1".to_string(), "p2".to_string(), "p3".to_string()];
+    let desired = build_layout_tree(LayoutKind::MainVertical, &panes, 0.5).unwrap();
+
+    let matching = json!({
+        "type": "split",
+        "direction": "right",
+        "ratio": 0.5,
+        "first": { "type": "pane", "pane_id": "p1" },
+        "second": {
+            "type": "split",
+            "direction": "down",
+            "ratio": 0.5,
+            "first": { "type": "pane", "pane_id": "p2" },
+            "second": { "type": "pane", "pane_id": "p3" }
+        }
+    });
+    assert!(layout_matches(&matching, &desired));
+
+    let wrong_direction = json!({
+        "type": "split",
+        "direction": "right",
+        "ratio": 0.5,
+        "first": { "type": "pane", "pane_id": "p1" },
+        "second": {
+            "type": "split",
+            "direction": "right",
+            "ratio": 0.5,
+            "first": { "type": "pane", "pane_id": "p2" },
+            "second": { "type": "pane", "pane_id": "p3" }
+        }
+    });
+    assert!(!layout_matches(&wrong_direction, &desired));
 }
