@@ -2,16 +2,20 @@
 
 use herdr_tilish::client::HerdrClient;
 use herdr_tilish::config::{load_config, should_skip_pane};
-use herdr_tilish::layout::{build_layout_tree, extract_pane_ids, plan_splits, LayoutKind};
+use herdr_tilish::layout::{
+    build_layout_tree, extract_pane_ids, layout_matches, plan_splits, LayoutKind, SplitOp,
+};
 use herdr_tilish::state::{
     load_state, now_unix_ms, save_state, state_dir, PluginState, StateLock,
 };
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::env;
 use std::path::Path;
 use std::process::ExitCode;
 
 const FOCUS_SUPPRESS_MS: u64 = 150;
+const STAGING_TAB_LABEL: &str = "_tilish_staging";
 
 fn focus_if_needed(
     client: &HerdrClient,
@@ -25,81 +29,74 @@ fn focus_if_needed(
     }
 }
 
-fn apply_layout_to_tab(
+fn move_pane_to_tab(client: &HerdrClient, pane_id: &str, tab_id: &str) -> Result<Value, String> {
+    client.call(
+        "pane.move",
+        json!({
+            "pane_id": pane_id,
+            "destination": {
+                "type": "tab",
+                "tab_id": tab_id,
+                "split": "right",
+                "ratio": 0.5,
+            },
+            "focus": false,
+        }),
+    )
+}
+
+fn cleanup_staging_tab(
     client: &HerdrClient,
-    tab_id: &str,
-    layout_kind: LayoutKind,
-    main_ratio: f64,
-    skip_commands: &[String],
-    restore_focus_from: Option<&[String]>,
-) -> Result<bool, String> {
-    let exported_resp = client.call("layout.export", json!({ "tab_id": tab_id }))?;
-    let exported = exported_resp.get("layout").unwrap_or(&exported_resp);
-    let root = exported.get("root").ok_or("missing layout root")?;
-    let pane_ids = extract_pane_ids(root);
-    let exported_focused_pane_id = exported
-        .get("focused_pane_id")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let target_focus = restore_focus_from
-        .and_then(|hist| {
-            hist.iter()
-                .rev()
-                .find(|id| pane_ids.iter().any(|p| p == *id))
-                .cloned()
-        })
-        .or_else(|| exported_focused_pane_id.clone());
-
-    if exported.get("zoomed").and_then(Value::as_bool) == Some(true) || pane_ids.len() <= 1 {
-        focus_if_needed(
-            client,
-            target_focus.as_deref(),
-            exported_focused_pane_id.as_deref(),
-        );
-        return Ok(false);
-    }
-
-    let workspace_id = exported
-        .get("workspace_id")
-        .and_then(Value::as_str)
-        .ok_or("missing workspace_id")?;
-
-    if !skip_commands.is_empty() {
-        for pid in &pane_ids {
-            if let Ok(pinfo_resp) = client.call("pane.process_info", json!({ "pane_id": pid })) {
-                let pinfo = pinfo_resp.get("process_info").unwrap_or(&pinfo_resp);
-                if should_skip_pane(pinfo, skip_commands) {
-                    focus_if_needed(
-                        client,
-                        target_focus.as_deref(),
-                        exported_focused_pane_id.as_deref(),
-                    );
-                    return Ok(false);
+    dir: &Path,
+    state: &mut PluginState,
+    original_tab_id: &str,
+    staging_tab_id: &str,
+    fallback_panes: &[String],
+    already_moved_back: &HashSet<String>,
+) {
+    let mut to_restore: Vec<String> = Vec::new();
+    if let Ok(resp) = client.call("layout.export", json!({ "tab_id": staging_tab_id })) {
+        let exported = resp.get("layout").unwrap_or(&resp);
+        if let Some(root) = exported.get("root") {
+            for pid in extract_pane_ids(root) {
+                if !already_moved_back.contains(&pid) && !to_restore.contains(&pid) {
+                    to_restore.push(pid);
                 }
             }
         }
     }
+    for pid in fallback_panes {
+        if !already_moved_back.contains(pid) && !to_restore.contains(pid) {
+            to_restore.push(pid.clone());
+        }
+    }
+    for pid in to_restore {
+        let _ = move_pane_to_tab(client, &pid, original_tab_id);
+    }
+    let _ = client.call("tab.close", json!({ "tab_id": staging_tab_id }));
+    if state.staging_tabs.remove(staging_tab_id).is_some() {
+        let _ = save_state(dir, state);
+    }
+}
 
-    let desired = build_layout_tree(layout_kind, &pane_ids, main_ratio).map_err(str::to_string)?;
-    let ops = plan_splits(&desired);
+#[allow(clippy::too_many_arguments)]
+fn execute_reshape_moves(
+    client: &HerdrClient,
+    dir: &Path,
+    state: &mut PluginState,
+    tab_id: &str,
+    workspace_id: &str,
+    pane_ids: &[String],
+    ops: &[SplitOp],
+    staging_tab_id: &mut Option<String>,
+    staged_panes: &mut Vec<String>,
+    moved_back: &mut HashSet<String>,
+) -> Result<(), String> {
     let root_pane = &pane_ids[0];
-    let mut staging_tab_id: Option<String> = None;
-
     for pid in pane_ids.iter().filter(|p| *p != root_pane) {
         if let Some(ref st_id) = staging_tab_id {
-            client.call(
-                "pane.move",
-                json!({
-                    "pane_id": pid,
-                    "destination": {
-                        "type": "tab",
-                        "tab_id": st_id,
-                        "split": "right",
-                        "ratio": 0.5,
-                    },
-                    "focus": false,
-                }),
-            )?;
+            move_pane_to_tab(client, pid, st_id)?;
+            staged_panes.push(pid.clone());
         } else {
             let res = client.call(
                 "pane.move",
@@ -108,18 +105,23 @@ fn apply_layout_to_tab(
                     "destination": {
                         "type": "new_tab",
                         "workspace_id": workspace_id,
-                        "label": "_tilish_staging",
+                        "label": STAGING_TAB_LABEL,
                     },
                     "focus": false,
                 }),
             )?;
-            staging_tab_id = res
+            *staging_tab_id = res
                 .get("move_result")
                 .and_then(|mr| mr.get("pane"))
                 .or_else(|| res.get("pane"))
                 .and_then(|p| p.get("tab_id"))
                 .and_then(Value::as_str)
                 .map(str::to_string);
+            staged_panes.push(pid.clone());
+            if let Some(ref st_id) = staging_tab_id {
+                state.staging_tabs.insert(st_id.clone(), tab_id.to_string());
+                let _ = save_state(dir, state);
+            }
         }
     }
 
@@ -138,12 +140,150 @@ fn apply_layout_to_tab(
                 "focus": false,
             }),
         )?;
+        moved_back.insert(op.incoming.clone());
     }
 
-    if let Some(fpid) = target_focus {
-        let _ = client.call("pane.focus", json!({ "pane_id": fpid }));
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_layout_to_tab(
+    client: &HerdrClient,
+    dir: &Path,
+    state: &mut PluginState,
+    tab_id: &str,
+    layout_kind: LayoutKind,
+    main_ratio: f64,
+    skip_commands: &[String],
+    restore_focus_from: Option<&[String]>,
+) -> Result<bool, String> {
+    let mut reshaped_any = false;
+    for attempt in 0..2 {
+        let exported_resp = client.call("layout.export", json!({ "tab_id": tab_id }))?;
+        let exported = exported_resp.get("layout").unwrap_or(&exported_resp);
+        if exported.get("label").and_then(Value::as_str) == Some(STAGING_TAB_LABEL) {
+            return Ok(reshaped_any);
+        }
+        let root = exported.get("root").ok_or("missing layout root")?;
+        let pane_ids = extract_pane_ids(root);
+        let exported_focused_pane_id = exported
+            .get("focused_pane_id")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let target_focus = restore_focus_from
+            .and_then(|hist| {
+                hist.iter()
+                    .rev()
+                    .find(|id| pane_ids.iter().any(|p| p == *id))
+                    .cloned()
+            })
+            .or_else(|| exported_focused_pane_id.clone());
+
+        if exported.get("zoomed").and_then(Value::as_bool) == Some(true) || pane_ids.len() <= 1 {
+            focus_if_needed(
+                client,
+                target_focus.as_deref(),
+                exported_focused_pane_id.as_deref(),
+            );
+            return Ok(reshaped_any);
+        }
+
+        let workspace_id = exported
+            .get("workspace_id")
+            .and_then(Value::as_str)
+            .ok_or("missing workspace_id")?;
+
+        if !skip_commands.is_empty() {
+            for pid in &pane_ids {
+                if let Ok(pinfo_resp) = client.call("pane.process_info", json!({ "pane_id": pid }))
+                {
+                    let pinfo = pinfo_resp.get("process_info").unwrap_or(&pinfo_resp);
+                    if should_skip_pane(pinfo, skip_commands) {
+                        focus_if_needed(
+                            client,
+                            target_focus.as_deref(),
+                            exported_focused_pane_id.as_deref(),
+                        );
+                        return Ok(reshaped_any);
+                    }
+                }
+            }
+        }
+
+        let desired =
+            build_layout_tree(layout_kind, &pane_ids, main_ratio).map_err(str::to_string)?;
+        if layout_matches(root, &desired) {
+            focus_if_needed(
+                client,
+                target_focus.as_deref(),
+                exported_focused_pane_id.as_deref(),
+            );
+            return Ok(reshaped_any);
+        }
+
+        let ops = plan_splits(&desired);
+        let mut staging_tab_id: Option<String> = None;
+        let mut staged_panes: Vec<String> = Vec::new();
+        let mut moved_back: HashSet<String> = HashSet::new();
+
+        if let Err(err) = execute_reshape_moves(
+            client,
+            dir,
+            state,
+            tab_id,
+            workspace_id,
+            &pane_ids,
+            &ops,
+            &mut staging_tab_id,
+            &mut staged_panes,
+            &mut moved_back,
+        ) {
+            if let Some(ref st_id) = staging_tab_id {
+                cleanup_staging_tab(
+                    client,
+                    dir,
+                    state,
+                    tab_id,
+                    st_id,
+                    &staged_panes,
+                    &moved_back,
+                );
+            }
+            return Err(err);
+        }
+
+        reshaped_any = true;
+        let mut has_new_leftovers = false;
+        if let Some(ref st_id) = staging_tab_id {
+            if let Ok(resp) = client.call("layout.export", json!({ "tab_id": st_id })) {
+                let st_exported = resp.get("layout").unwrap_or(&resp);
+                if let Some(st_root) = st_exported.get("root") {
+                    let known: HashSet<&str> = pane_ids.iter().map(String::as_str).collect();
+                    for pid in extract_pane_ids(st_root) {
+                        if !known.contains(pid.as_str()) {
+                            let _ = move_pane_to_tab(client, &pid, tab_id);
+                            has_new_leftovers = true;
+                        }
+                    }
+                }
+            }
+            let _ = client.call("tab.close", json!({ "tab_id": st_id }));
+            if state.staging_tabs.remove(st_id).is_some() {
+                let _ = save_state(dir, state);
+            }
+        }
+
+        if has_new_leftovers && attempt == 0 {
+            continue;
+        }
+
+        if let Some(fpid) = target_focus {
+            let _ = client.call("pane.focus", json!({ "pane_id": fpid }));
+        }
+        return Ok(true);
     }
-    Ok(true)
+
+    Ok(reshaped_any)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -161,6 +301,8 @@ fn reshape_tab_suppressed(
     save_state(dir, state)?;
     let reshaped = apply_layout_to_tab(
         client,
+        dir,
+        state,
         tab_id,
         layout_kind,
         main_ratio,
@@ -440,13 +582,25 @@ fn handle_event() -> Result<(), String> {
     }
 
     let client = HerdrClient::from_env()?;
+    let target_tab_id = if let Some(original_tab_id) = state.staging_tabs.get(&tab_id).cloned() {
+        if is_close_event {
+            return Ok(());
+        }
+        let empty = HashSet::new();
+        cleanup_staging_tab(&client, &dir, &mut state, &original_tab_id, &tab_id, &[], &empty);
+        original_tab_id
+    } else {
+        tab_id.clone()
+    };
     let restore_from = restore_focus
-        .then(|| state.focus_history.get(&tab_id).cloned())
+        .then(|| state.focus_history.get(&target_tab_id).cloned())
         .flatten();
 
     if !state.auto_tile.unwrap_or(cfg.auto_tile) {
         if let Some(hist) = restore_from {
-            if let Ok(exported_resp) = client.call("layout.export", json!({ "tab_id": tab_id })) {
+            if let Ok(exported_resp) =
+                client.call("layout.export", json!({ "tab_id": target_tab_id }))
+            {
                 let exported = exported_resp.get("layout").unwrap_or(&exported_resp);
                 if let Some(root) = exported.get("root") {
                     let pane_ids = extract_pane_ids(root);
@@ -465,7 +619,7 @@ fn handle_event() -> Result<(), String> {
 
     let layout_kind = state
         .tabs
-        .get(&tab_id)
+        .get(&target_tab_id)
         .and_then(|s| s.parse::<LayoutKind>().ok())
         .unwrap_or(cfg.default_layout);
     // Ignore errors when the tab closed with its last pane.
@@ -473,7 +627,7 @@ fn handle_event() -> Result<(), String> {
         &client,
         &dir,
         &mut state,
-        &tab_id,
+        &target_tab_id,
         layout_kind,
         cfg.main_ratio,
         &cfg.skip_commands,

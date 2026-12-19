@@ -437,3 +437,258 @@ fn reshape_suppresses_spurious_pane_focused_events() {
         Some(&["p2".to_string(), "p1".to_string(), "p3".to_string()][..])
     );
 }
+
+#[derive(Default)]
+struct MockTab {
+    label: String,
+    panes: Vec<String>,
+}
+
+struct MockHerdr {
+    tabs: std::collections::HashMap<String, MockTab>,
+    next_staging_seq: u64,
+    fail_move_back_for: Option<String>,
+    closed_tabs: Vec<String>,
+}
+
+impl MockHerdr {
+    fn new(initial_panes: Vec<&str>) -> Self {
+        let mut tabs = std::collections::HashMap::new();
+        tabs.insert(
+            "t1".to_string(),
+            MockTab {
+                label: "main".to_string(),
+                panes: initial_panes.into_iter().map(str::to_string).collect(),
+            },
+        );
+        Self {
+            tabs,
+            next_staging_seq: 1,
+            fail_move_back_for: None,
+            closed_tabs: Vec::new(),
+        }
+    }
+
+    fn build_chain(panes: &[String], direction: &str) -> Value {
+        if panes.len() == 1 {
+            return json!({ "type": "pane", "pane_id": panes[0] });
+        }
+        json!({
+            "type": "split",
+            "direction": direction,
+            "ratio": 0.5,
+            "first": { "type": "pane", "pane_id": panes[0] },
+            "second": Self::build_chain(&panes[1..], direction),
+        })
+    }
+
+    fn handle(&mut self, method: &str, params: &Value) -> Result<Value, String> {
+        match method {
+            "layout.export" => {
+                let tab_id = params["tab_id"].as_str().unwrap_or("");
+                let tab = self
+                    .tabs
+                    .get(tab_id)
+                    .ok_or_else(|| format!("unknown tab {tab_id}"))?;
+                if tab.panes.is_empty() {
+                    return Err(format!("empty tab {tab_id}"));
+                }
+                let root = Self::build_chain(&tab.panes, "right");
+                Ok(json!({
+                    "layout": {
+                        "workspace_id": "w1",
+                        "label": tab.label,
+                        "focused_pane_id": tab.panes[0],
+                        "zoomed": false,
+                        "root": root,
+                    }
+                }))
+            }
+            "pane.move" => {
+                let pane_id = params["pane_id"].as_str().unwrap().to_string();
+                let dest = &params["destination"];
+                let dest_type = dest["type"].as_str().unwrap();
+
+                if dest_type == "tab" {
+                    let target_tab = dest["tab_id"].as_str().unwrap().to_string();
+                    if self.fail_move_back_for.as_deref() == Some(pane_id.as_str())
+                        && target_tab == "t1"
+                        && dest.get("target_pane_id").is_some()
+                    {
+                        return Err("simulated move back failure".to_string());
+                    }
+                    for tab in self.tabs.values_mut() {
+                        tab.panes.retain(|p| p != &pane_id);
+                    }
+                    self.tabs
+                        .entry(target_tab.clone())
+                        .or_default()
+                        .panes
+                        .push(pane_id.clone());
+                    Ok(json!({
+                        "move_result": { "pane": { "pane_id": pane_id, "tab_id": target_tab } }
+                    }))
+                } else {
+                    let label = dest["label"].as_str().unwrap_or("_tilish_staging").to_string();
+                    let st_id = format!("t_staging_{}", self.next_staging_seq);
+                    self.next_staging_seq += 1;
+                    for tab in self.tabs.values_mut() {
+                        tab.panes.retain(|p| p != &pane_id);
+                    }
+                    self.tabs.insert(
+                        st_id.clone(),
+                        MockTab {
+                            label,
+                            panes: vec![pane_id.clone()],
+                        },
+                    );
+                    Ok(json!({
+                        "move_result": { "pane": { "pane_id": pane_id, "tab_id": st_id } }
+                    }))
+                }
+            }
+            "tab.close" => {
+                let tab_id = params["tab_id"].as_str().unwrap_or("").to_string();
+                self.closed_tabs.push(tab_id.clone());
+                if let Some(tab) = self.tabs.get(&tab_id) {
+                    if tab.panes.is_empty() {
+                        self.tabs.remove(&tab_id);
+                    }
+                }
+                Ok(json!({}))
+            }
+            _ => Ok(json!({})),
+        }
+    }
+}
+
+fn spawn_mock_herdr(
+    sock_path: &std::path::Path,
+    mock: Arc<std::sync::Mutex<MockHerdr>>,
+) -> (Arc<std::sync::atomic::AtomicBool>, thread::JoinHandle<()>) {
+    let listener = UnixListener::bind(sock_path).expect("bind unix socket");
+    listener.set_nonblocking(true).unwrap();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_ref = Arc::clone(&stop);
+
+    let handle = thread::spawn(move || {
+        while !stop_ref.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        continue;
+                    }
+                    let req: Value = serde_json::from_str(&line).unwrap();
+                    let method = req["method"].as_str().unwrap();
+                    let params = &req["params"];
+                    let resp = match mock.lock().unwrap().handle(method, params) {
+                        Ok(result) => json!({ "id": req["id"], "ok": true, "result": result }),
+                        Err(err) => json!({ "id": req["id"], "ok": false, "error": err }),
+                    };
+                    let mut out = serde_json::to_string(&resp).unwrap();
+                    out.push('\n');
+                    let _ = stream.write_all(out.as_bytes());
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(2));
+                }
+                Err(e) => panic!("accept failed: {e}"),
+            }
+        }
+    });
+
+    (stop, handle)
+}
+
+#[test]
+fn burst_pane_created_events_leave_no_panes_in_staging() {
+    let dir = TempDir::new("burst-created");
+    let sock_path = dir.path.join("herdr.sock");
+    let bin = env!("CARGO_BIN_EXE_herdr-tilish");
+
+    let mock = Arc::new(std::sync::Mutex::new(MockHerdr::new(vec![
+        "p1", "p2", "p3", "p4",
+    ])));
+    let (stop, server) = spawn_mock_herdr(&sock_path, Arc::clone(&mock));
+
+    // Fire three pane.created events concurrently with no delay between them.
+    let handles: Vec<_> = ["p2", "p3", "p4"]
+        .into_iter()
+        .map(|pid| {
+            let state_dir = dir.path.clone();
+            let sock = sock_path.clone();
+            thread::spawn(move || {
+                run_tilish_event(bin, &state_dir, &sock, "pane.created", "t1", pid);
+            })
+        })
+        .collect();
+
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+
+    let guard = mock.lock().unwrap();
+    let t1_panes = &guard.tabs.get("t1").expect("t1 exists").panes;
+    assert_eq!(t1_panes.len(), 4);
+    for pid in ["p1", "p2", "p3", "p4"] {
+        assert!(t1_panes.contains(&pid.to_string()), "missing {pid} in t1");
+    }
+    for (tid, tab) in &guard.tabs {
+        if tid != "t1" {
+            assert!(
+                tab.panes.is_empty(),
+                "tab {tid} ({}) still holds panes: {:?}",
+                tab.label,
+                tab.panes
+            );
+        }
+    }
+    let state = load_state(&dir.path);
+    assert!(state.staging_tabs.is_empty());
+}
+
+#[test]
+fn reshape_failure_recovers_panes_from_staging_and_closes_staging_tab() {
+    let dir = TempDir::new("reshape-recover");
+    let sock_path = dir.path.join("herdr.sock");
+    let bin = env!("CARGO_BIN_EXE_herdr-tilish");
+
+    let mut initial = MockHerdr::new(vec!["p1", "p2", "p3", "p4"]);
+    initial.fail_move_back_for = Some("p3".to_string());
+    let mock = Arc::new(std::sync::Mutex::new(initial));
+    let (stop, server) = spawn_mock_herdr(&sock_path, Arc::clone(&mock));
+
+    run_tilish_event(bin, &dir.path, &sock_path, "pane.created", "t1", "p4");
+
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+
+    let guard = mock.lock().unwrap();
+    let t1_panes = &guard.tabs.get("t1").expect("t1 exists").panes;
+    assert_eq!(t1_panes.len(), 4);
+    for pid in ["p1", "p2", "p3", "p4"] {
+        assert!(t1_panes.contains(&pid.to_string()), "missing {pid} in t1");
+    }
+    assert!(
+        guard
+            .tabs
+            .iter()
+            .filter(|(tid, _)| *tid != "t1")
+            .all(|(_, tab)| tab.panes.is_empty()),
+        "panes stranded in staging: {:?}",
+        guard
+            .tabs
+            .iter()
+            .map(|(k, v)| (k, &v.panes))
+            .collect::<Vec<_>>()
+    );
+    assert!(!guard.closed_tabs.is_empty(), "expected tab.close on staging");
+    let state = load_state(&dir.path);
+    assert!(state.staging_tabs.is_empty());
+}

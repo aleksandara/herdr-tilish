@@ -28,6 +28,8 @@ pub struct PluginState {
     pub focus_history: HashMap<String, Vec<String>>,
     #[serde(default)]
     pub suppress_focus_until_ms: Option<u64>,
+    #[serde(default)]
+    pub staging_tabs: HashMap<String, String>,
 }
 
 impl PluginState {
