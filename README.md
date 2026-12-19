@@ -4,6 +4,8 @@
 
 i3 / `tmux-tilish` style automatic tiling and layout switching for [Herdr](https://herdr.dev), written in Rust.
 
+![herdr-tilish demo](assets/demo.gif)
+
 ## Features
 
 - **Auto-tiling** on `pane.created`, `pane.closed`, and `pane.exited` (defaults to `main-vertical`).
