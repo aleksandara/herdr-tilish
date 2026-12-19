@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Release workflow (`.github/workflows/release.yml`) building macOS/Linux (arm64/x86_64) archives with `SHA256SUMS` and GitHub build provenance attestations.
-- Homebrew tap formula (`Formula/herdr-tilish.rb`) and OSS files (`SECURITY.md`, issue templates, PR template).
+- OSS files (`SECURITY.md`, issue templates, PR template) and generated Homebrew formula release asset (`herdr-tilish.rb` for `aleksandara/homebrew-tap`).
 - `MSRV (1.89)` and `version-sync` CI jobs, plus `--locked` on Clippy and job timeouts.
 - `layout_matches` helper to skip redundant reshapes when a tab already matches the desired layout.
 - MRU focus restoration when closing panes, plus `swap-prev` and `swap-next` actions.

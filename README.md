@@ -22,11 +22,9 @@ Requires Herdr **0.8.0+** (Linux, macOS, or Windows).
 
 ### Homebrew (recommended)
 
-This repository includes a Homebrew formula in `Formula/herdr-tilish.rb` (no Rust toolchain required):
-
 ```sh
-brew tap aleksandara/herdr-tilish https://github.com/aleksandara/herdr-tilish.git
-brew install aleksandara/herdr-tilish/herdr-tilish
+brew tap aleksandara/tap
+brew install herdr-tilish
 herdr plugin link "$(brew --prefix)/share/herdr-tilish"
 ```
 
